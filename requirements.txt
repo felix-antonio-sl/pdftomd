@@ -1,0 +1,2 @@
+opendataloader-pdf[hybrid]==2.2.1
+streamlit==1.56.0

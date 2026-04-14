@@ -1,0 +1,12 @@
+[project]
+name = "pdftomd"
+version = "0.1.0"
+description = "PDF to Markdown/JSON converter — Streamlit UI + CLI over opendataloader-pdf (docling)"
+requires-python = ">=3.12"
+dependencies = [
+    "opendataloader-pdf[hybrid]>=2.2",
+    "streamlit>=1.56",
+]
+
+[project.scripts]
+pdftomd = "cli:main"
