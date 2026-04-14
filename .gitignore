@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Virtual environment
+.venv/
+
+# Data directories (user content, not code)
+input/
+output/
+
+# Runtime artifacts
+.hybrid_backend.pid
+hybrid_backend.log
+.run_odl_streamlit.py
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Backups
+*.tar.gz
