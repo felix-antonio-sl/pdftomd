@@ -29,6 +29,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
         if not running:
             print("Iniciando motor avanzado (puede tomar 30-90s)...")
             ok, msg = start_backend(
+                mode=mode,
                 wait=True,
                 timeout=120,
                 on_progress=lambda m: print(f"  {m}"),

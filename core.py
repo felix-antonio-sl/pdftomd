@@ -8,7 +8,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 BASE_DIR = Path(__file__).resolve().parent
 VENV_DIR = BASE_DIR / ".venv"
@@ -80,13 +80,16 @@ def _backend_healthy(port: int = DEFAULT_PORT) -> bool:
 
 
 def start_backend(
+    mode: str = "hybrid",
     port: int = DEFAULT_PORT,
     wait: bool = True,
     timeout: int = 120,
-    on_progress: Optional[callable] = None,
+    ocr_lang: str = "",
+    on_progress: Optional[Callable[[str], None]] = None,
 ) -> tuple[bool, str]:
     """Start hybrid backend. Returns (success, message).
 
+    mode: hybrid|ocr|formula|picture — controls backend flags.
     on_progress(msg): optional callback for status updates during wait.
     """
     if not ODL_HYBRID_BIN.exists():
@@ -99,6 +102,14 @@ def start_backend(
         return True, f"Backend activo (PID {pid}), esperando health check..."
 
     cmd = [str(ODL_HYBRID_BIN), "--port", str(port)]
+    if mode == "ocr":
+        cmd += ["--force-ocr"]
+        if ocr_lang.strip():
+            cmd += ["--ocr-lang", ocr_lang.strip()]
+    elif mode == "formula":
+        cmd += ["--enrich-formula"]
+    elif mode == "picture":
+        cmd += ["--enrich-picture-description"]
 
     with open(LOG_FILE, "a", encoding="utf-8") as logf:
         logf.write(f"\n===== START {time.strftime('%Y-%m-%d %H:%M:%S')} =====\n")

@@ -40,7 +40,7 @@ files = st.file_uploader(
     "Arrastra tus PDFs aquí",
     type=["pdf"],
     accept_multiple_files=True,
-    help="Acepta uno o varios archivos PDF de cualquier tamaño.",
+    help="Acepta uno o varios archivos PDF (máx. 200 MB por archivo).",
 )
 
 # Show existing input files hint
@@ -141,7 +141,11 @@ if st.button("Convertir", type="primary", use_container_width=True):
     if files:
         saved_paths = []
         for f in files:
-            path = INPUT_DIR / f.name
+            safe_name = Path(f.name).name  # Strip directory components (path traversal)
+            if not safe_name or safe_name.startswith("."):
+                st.error(f"Nombre de archivo inválido: {f.name}")
+                st.stop()
+            path = INPUT_DIR / safe_name
             path.write_bytes(f.getbuffer())
             saved_paths.append(path)
         input_paths = [str(p) for p in saved_paths]
@@ -166,7 +170,7 @@ if st.button("Convertir", type="primary", use_container_width=True):
                 def progress_cb(msg):
                     st.write(msg)
 
-                ok, msg = start_backend(wait=True, timeout=120, on_progress=progress_cb)
+                ok, msg = start_backend(mode=mode, wait=True, timeout=120, on_progress=progress_cb)
                 if ok:
                     status.update(label="Motor listo", state="complete")
                 else:
