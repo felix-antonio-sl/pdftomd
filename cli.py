@@ -84,31 +84,34 @@ def cmd_convert(args: argparse.Namespace) -> int:
 
         if completed != last_completed:
             last_completed = completed
-            # Recalibrate
-            completed_pages = 0
-            for path_str, pg in page_info.items():
-                stem = Path(path_str).stem
-                candidate = Path(output_dir) / (stem + track_ext)
-                if candidate.exists():
-                    key = str(candidate)
-                    if key not in before or candidate.stat().st_mtime > before.get(key, 0):
-                        completed_pages += pg
 
-            remaining = total_pages - completed_pages
-            speed = completed_pages / elapsed if elapsed > 0 else SPEED_PPS.get(mode, 2.0)
-            eta = remaining / speed if speed > 0 else 0
+        # Count completed pages
+        completed_pages = 0
+        for path_str, pg in page_info.items():
+            stem = Path(path_str).stem
+            candidate = Path(output_dir) / (stem + track_ext)
+            if candidate.exists():
+                key = str(candidate)
+                if key not in before or candidate.stat().st_mtime > before.get(key, 0):
+                    completed_pages += pg
 
+        # ETA: recalibrated or time-based countdown
+        if completed_pages > 0 and elapsed > 1:
+            speed = completed_pages / elapsed
+            eta = (total_pages - completed_pages) / speed
+        else:
+            eta = max(est - elapsed, 0)
+
+        eta_str = _fmt_time(eta) + " restantes" if eta > 0 else "finalizando..."
+        pct = min(elapsed / max(est, 1) * 100, 99) if est > 0 else 0
+
+        if completed_pages > 0:
             print(f"\r  [{completed}/{file_count}] "
                   f"{completed_pages}/{total_pages} pág "
-                  f"({speed:.1f} pág/s) "
-                  f"~{_fmt_time(eta)} restantes   ", end="", flush=True)
+                  f"({speed:.1f} pág/s) ~{eta_str}   ", end="", flush=True)
         else:
-            # Time-based update
-            if total_pages > 0 and est > 0:
-                pct = min(elapsed / est * 100, 99)
-                eta = max(est - elapsed, 0)
-                print(f"\r  [{last_completed}/{file_count}] "
-                      f"{pct:.0f}% ~{_fmt_time(eta)} restantes   ", end="", flush=True)
+            print(f"\r  [{completed}/{file_count}] "
+                  f"{pct:.0f}% ~{eta_str}   ", end="", flush=True)
 
     proc.wait()
     elapsed = time.time() - t0

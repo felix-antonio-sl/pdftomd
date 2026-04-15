@@ -218,8 +218,6 @@ if st.button("Convertir", type="primary", use_container_width=True):
     progress_bar = st.progress(0.0)
     status_text = st.empty()
     t0 = time.time()
-    calibrated_speed = SPEED_PPS.get(mode, 2.0)
-    pages_done = 0
 
     while proc.poll() is None:
         time.sleep(2)
@@ -236,34 +234,39 @@ if st.button("Convertir", type="primary", use_container_width=True):
                 if key not in before or candidate.stat().st_mtime > before.get(key, 0):
                     completed_pages += pg
 
-        # Recalibrate speed if we have real data
+        # ETA: recalibrated if files done, time-based countdown otherwise
         if completed_pages > 0 and elapsed > 1:
-            calibrated_speed = completed_pages / elapsed
-
-        # Estimate remaining
-        remaining_pages = total_pages - completed_pages
-        if calibrated_speed > 0 and remaining_pages > 0:
-            eta = remaining_pages / calibrated_speed
-            eta_str = f"{eta:.0f}s" if eta < 60 else f"{eta / 60:.1f} min"
+            speed = completed_pages / elapsed
+            eta = (total_pages - completed_pages) / speed
         else:
-            eta_str = ""
+            eta = max(est_seconds - elapsed, 0)
 
-        # Progress fraction
+        # Progress bar: smooth time-based, with slow crawl past estimate
         if total_pages > 0:
-            # Blend file progress with time progress for smoothness
             file_frac = completed_pages / total_pages
-            time_frac = min(elapsed / max(est_seconds, 1), 0.95)
+            if elapsed < est_seconds:
+                time_frac = elapsed / est_seconds * 0.95
+            else:
+                # Past estimate: slow asymptotic crawl toward 0.99
+                over = elapsed - est_seconds
+                time_frac = 0.95 + 0.04 * (1 - 1 / (1 + over / 30))
             frac = max(file_frac, time_frac)
         else:
             frac = min(elapsed / max(est_seconds, 1), 0.95)
 
         progress_bar.progress(min(frac, 0.99))
 
+        # Status message
+        if eta > 0:
+            eta_str = f"{eta:.0f}s" if eta < 60 else f"{eta / 60:.1f} min"
+            eta_part = f" — ~{eta_str} restantes"
+        else:
+            eta_part = " — finalizando..."
+
         msg = f"Archivo {completed}/{file_count}"
         if completed_pages > 0:
             msg += f" — {completed_pages}/{total_pages} páginas"
-        if eta_str:
-            msg += f" — ~{eta_str} restantes"
+        msg += eta_part
         status_text.caption(msg)
 
     # Process finished — collect results
