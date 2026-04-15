@@ -3,12 +3,22 @@
 
 import argparse
 import sys
+import time
+from pathlib import Path
 
 from core import (
     INPUT_DIR, OUTPUT_DIR,
     ensure_dirs, venv_ok, odl_available, needs_backend,
-    backend_status, start_backend, stop_backend, convert,
+    backend_status, start_backend, stop_backend,
+    convert_async, count_pages_batch, estimate_seconds,
+    count_completed_files, output_snapshot, SPEED_PPS,
 )
+
+
+def _fmt_time(seconds: float) -> str:
+    if seconds < 60:
+        return f"{seconds:.0f}s"
+    return f"{seconds / 60:.1f}min"
 
 
 def cmd_convert(args: argparse.Namespace) -> int:
@@ -20,7 +30,6 @@ def cmd_convert(args: argparse.Namespace) -> int:
 
     input_path = args.input or str(INPUT_DIR)
     output_dir = args.output or str(OUTPUT_DIR)
-
     mode = args.mode
 
     # Auto-start backend if needed
@@ -29,18 +38,32 @@ def cmd_convert(args: argparse.Namespace) -> int:
         if not running:
             print("Iniciando motor avanzado (puede tomar 30-90s)...")
             ok, msg = start_backend(
-                mode=mode,
-                wait=True,
-                timeout=120,
+                mode=mode, wait=True, timeout=120,
                 on_progress=lambda m: print(f"  {m}"),
             )
             print(f"  {msg}")
             if not ok:
                 return 1
 
-    print(f"Convirtiendo: {input_path} -> {output_dir} (modo: {mode})")
+    # Count pages for estimation
+    page_info = count_pages_batch([input_path])
+    total_pages = sum(page_info.values())
+    file_count = len(page_info)
+    est = estimate_seconds(total_pages, mode)
 
-    result = convert(
+    if total_pages > 0:
+        print(f"{file_count} archivo(s), {total_pages} páginas. "
+              f"Estimado: ~{_fmt_time(est)} (modo {mode})")
+    else:
+        print(f"Convirtiendo: {input_path} -> {output_dir} (modo: {mode})")
+
+    # Track first format for progress
+    fmt_parts = args.format.split(",")
+    track_ext = "." + fmt_parts[0].strip()
+
+    before = output_snapshot()
+
+    proc = convert_async(
         input_paths=[input_path],
         output_dir=output_dir,
         mode=mode,
@@ -51,17 +74,61 @@ def cmd_convert(args: argparse.Namespace) -> int:
         sanitize=args.sanitize,
     )
 
-    if result.stdout:
-        print(result.stdout)
-    if result.stderr:
-        print(result.stderr, file=sys.stderr)
+    t0 = time.time()
+    last_completed = 0
 
-    if result.returncode == 0:
-        print("Conversión completada.")
+    while proc.poll() is None:
+        time.sleep(2)
+        elapsed = time.time() - t0
+        completed = count_completed_files(before, track_ext)
+
+        if completed != last_completed:
+            last_completed = completed
+            # Recalibrate
+            completed_pages = 0
+            for path_str, pg in page_info.items():
+                stem = Path(path_str).stem
+                candidate = Path(output_dir) / (stem + track_ext)
+                key = str(candidate)
+                if key not in before or (candidate.exists() and candidate.stat().st_mtime > before.get(key, 0)):
+                    completed_pages += pg
+
+            remaining = total_pages - completed_pages
+            speed = completed_pages / elapsed if elapsed > 0 else SPEED_PPS.get(mode, 2.0)
+            eta = remaining / speed if speed > 0 else 0
+
+            print(f"\r  [{completed}/{file_count}] "
+                  f"{completed_pages}/{total_pages} pág "
+                  f"({speed:.1f} pág/s) "
+                  f"~{_fmt_time(eta)} restantes   ", end="", flush=True)
+        else:
+            # Time-based update
+            if total_pages > 0 and est > 0:
+                pct = min(elapsed / est * 100, 99)
+                eta = max(est - elapsed, 0)
+                print(f"\r  [{last_completed}/{file_count}] "
+                      f"{pct:.0f}% ~{_fmt_time(eta)} restantes   ", end="", flush=True)
+
+    stdout, stderr = proc.communicate()
+    elapsed = time.time() - t0
+    print()  # Newline after \r progress
+
+    if stdout:
+        print(stdout)
+    if stderr:
+        print(stderr, file=sys.stderr)
+
+    if proc.returncode == 0:
+        if total_pages > 0:
+            speed = total_pages / elapsed
+            print(f"Completado en {_fmt_time(elapsed)} — "
+                  f"{total_pages} páginas a {speed:.1f} pág/s")
+        else:
+            print(f"Completado en {_fmt_time(elapsed)}")
     else:
-        print(f"Error (código {result.returncode}).", file=sys.stderr)
+        print(f"Error (código {proc.returncode}).", file=sys.stderr)
 
-    return result.returncode
+    return proc.returncode
 
 
 def cmd_backend(args: argparse.Namespace) -> int:
@@ -113,7 +180,6 @@ def main() -> None:
 
     if args.command is None or args.command == "convert":
         if args.command is None:
-            # Re-parse with convert defaults when no subcommand given
             args = p_conv.parse_args(sys.argv[1:])
         sys.exit(cmd_convert(args))
     elif args.command == "backend":

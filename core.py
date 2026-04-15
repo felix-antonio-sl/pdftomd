@@ -199,6 +199,83 @@ def needs_backend(mode: str) -> bool:
     return mode != "fast"
 
 
+# --- Page counting ---
+
+
+# Pages per second by mode (from opendataloader-pdf benchmarks)
+SPEED_PPS = {"fast": 60.0, "hybrid": 2.0, "ocr": 2.0, "formula": 2.0, "picture": 2.0}
+
+
+def count_pages(path: str) -> int:
+    """Count pages in a PDF using pypdfium2. Returns 0 on error."""
+    try:
+        import pypdfium2
+        doc = pypdfium2.PdfDocument(path)
+        n = len(doc)
+        doc.close()
+        return n
+    except Exception:
+        return 0
+
+
+def count_pages_batch(paths: list[str]) -> dict[str, int]:
+    """Count pages for multiple files/directories. Returns {filepath: pages}."""
+    result = {}
+    for p in paths:
+        pp = Path(p)
+        if pp.is_file() and pp.suffix.lower() == ".pdf":
+            result[str(pp)] = count_pages(str(pp))
+        elif pp.is_dir():
+            for f in sorted(pp.rglob("*.pdf")):
+                result[str(f)] = count_pages(str(f))
+    return result
+
+
+def estimate_seconds(total_pages: int, mode: str) -> float:
+    """Estimate conversion time in seconds."""
+    speed = SPEED_PPS.get(mode, 2.0)
+    return total_pages / speed if speed > 0 else 0.0
+
+
+# --- Async conversion (for progress monitoring) ---
+
+
+def convert_async(
+    input_paths: list[str],
+    output_dir: str,
+    mode: str = "fast",
+    fmt: str = "markdown",
+    image_output: str = "external",
+    image_format: str = "jpeg",
+    use_struct_tree: bool = True,
+    sanitize: bool = False,
+) -> subprocess.Popen:
+    """Start conversion as a non-blocking subprocess. Returns the Popen object."""
+    kwargs = {
+        "input_path": input_paths,
+        "output_dir": output_dir,
+        "format": fmt,
+        "use_struct_tree": use_struct_tree,
+        "image_output": image_output,
+        "image_format": image_format,
+        "sanitize": sanitize,
+    }
+    if mode != "fast":
+        kwargs["hybrid"] = "docling-fast"
+
+    kwargs_repr = ", ".join(f"{k}={v!r}" for k, v in kwargs.items())
+    script = f"import opendataloader_pdf; opendataloader_pdf.convert({kwargs_repr})"
+
+    return subprocess.Popen(
+        [python_bin(), "-c", script],
+        cwd=str(BASE_DIR), text=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+
+
+# --- Output tracking ---
+
+
 def output_snapshot() -> dict[str, float]:
     """Snapshot of output dir: {path_str: mtime}."""
     result = {}
@@ -219,3 +296,15 @@ def new_outputs(before: dict[str, float]) -> list[Path]:
                 if key not in before or p.stat().st_mtime > before[key]:
                     result.append(p)
     return sorted(result)
+
+
+def count_completed_files(before: dict[str, float], expected_ext: str = ".md") -> int:
+    """Count output files with given extension created since snapshot."""
+    count = 0
+    if OUTPUT_DIR.exists():
+        for p in OUTPUT_DIR.iterdir():
+            if p.is_file() and p.suffix.lower() == expected_ext:
+                key = str(p)
+                if key not in before or p.stat().st_mtime > before[key]:
+                    count += 1
+    return count

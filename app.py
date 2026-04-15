@@ -9,7 +9,9 @@ from core import (
     INPUT_DIR, OUTPUT_DIR, BASE_DIR,
     ensure_dirs, venv_ok, odl_available, hybrid_available,
     backend_status, start_backend, stop_backend, needs_backend,
-    convert, output_snapshot, new_outputs,
+    convert_async, output_snapshot, new_outputs,
+    count_pages_batch, estimate_seconds, count_completed_files,
+    SPEED_PPS,
 )
 
 ensure_dirs()
@@ -179,39 +181,117 @@ if st.button("Convertir", type="primary", use_container_width=True):
                     st.error(msg)
                     st.stop()
 
-    # Snapshot output before conversion
+    # --- Page counting & time estimation ---
+
+    page_info = count_pages_batch(input_paths)
+    total_pages = sum(page_info.values())
+    est_seconds = estimate_seconds(total_pages, mode)
+
+    if total_pages > 0:
+        est_str = (
+            f"{est_seconds:.0f}s" if est_seconds < 60
+            else f"{est_seconds / 60:.1f} min"
+        )
+        st.caption(
+            f"{file_count} archivo(s), {total_pages} páginas. "
+            f"Tiempo estimado: ~{est_str} (modo {mode})"
+        )
+
+    # --- Conversion with real progress ---
+
     before = output_snapshot()
 
-    # Convert
-    with st.status(f"Convirtiendo {file_count} archivo(s)...", expanded=True) as status:
-        st.write(
-            "Extrayendo texto, tablas e imágenes. "
-            "Documentos grandes pueden tomar varios minutos."
-        )
-        t0 = time.time()
-        result = convert(
-            input_paths=input_paths,
-            output_dir=str(OUTPUT_DIR),
-            mode=mode,
-            fmt=",".join(fmt_list),
-            image_output=image_output,
-            image_format=image_format,
-            sanitize=sanitize,
-        )
-        elapsed = time.time() - t0
+    # Track the first format as the progress indicator
+    # (each completed PDF produces one file of this extension)
+    track_ext = "." + fmt_list[0] if fmt_list else ".md"
 
-        if result.returncode == 0:
-            status.update(label=f"Listo en {elapsed:.0f}s", state="complete")
+    proc = convert_async(
+        input_paths=input_paths,
+        output_dir=str(OUTPUT_DIR),
+        mode=mode,
+        fmt=",".join(fmt_list),
+        image_output=image_output,
+        image_format=image_format,
+        sanitize=sanitize,
+    )
+
+    progress_bar = st.progress(0.0)
+    status_text = st.empty()
+    t0 = time.time()
+    calibrated_speed = SPEED_PPS.get(mode, 2.0)
+    pages_done = 0
+
+    while proc.poll() is None:
+        time.sleep(2)
+        elapsed = time.time() - t0
+        completed = count_completed_files(before, track_ext)
+
+        # Calculate pages done from completed files
+        completed_pages = 0
+        for path_str, pg in page_info.items():
+            stem = Path(path_str).stem
+            # Check if this file's output exists in new outputs
+            candidate = OUTPUT_DIR / (stem + track_ext)
+            key = str(candidate)
+            if key not in before or (candidate.exists() and candidate.stat().st_mtime > before.get(key, 0)):
+                completed_pages += pg
+
+        # Recalibrate speed if we have real data
+        if completed_pages > 0 and elapsed > 1:
+            calibrated_speed = completed_pages / elapsed
+
+        # Estimate remaining
+        remaining_pages = total_pages - completed_pages
+        if calibrated_speed > 0 and remaining_pages > 0:
+            eta = remaining_pages / calibrated_speed
+            eta_str = f"{eta:.0f}s" if eta < 60 else f"{eta / 60:.1f} min"
         else:
-            status.update(label="Error en conversión", state="error")
-            err = result.stderr.strip() if result.stderr else "Error desconocido"
-            st.code(err[-3000:], language="text")
-            st.stop()
+            eta_str = ""
+
+        # Progress fraction
+        if total_pages > 0:
+            # Blend file progress with time progress for smoothness
+            file_frac = completed_pages / total_pages
+            time_frac = min(elapsed / max(est_seconds, 1), 0.95)
+            frac = max(file_frac, time_frac)
+        else:
+            frac = min(elapsed / max(est_seconds, 1), 0.95)
+
+        progress_bar.progress(min(frac, 0.99))
+
+        msg = f"Archivo {completed}/{file_count}"
+        if completed_pages > 0:
+            msg += f" — {completed_pages}/{total_pages} páginas"
+        if eta_str:
+            msg += f" — ~{eta_str} restantes"
+        status_text.caption(msg)
+
+    # Process finished — collect results
+    stdout, stderr = proc.communicate()
+    elapsed = time.time() - t0
+
+    if proc.returncode == 0:
+        progress_bar.progress(1.0)
+        elapsed_str = f"{elapsed:.0f}s" if elapsed < 60 else f"{elapsed / 60:.1f} min"
+        if total_pages > 0:
+            real_speed = total_pages / elapsed
+            status_text.caption(
+                f"Completado en {elapsed_str} — "
+                f"{total_pages} páginas a {real_speed:.1f} pág/s"
+            )
+        else:
+            status_text.caption(f"Completado en {elapsed_str}")
+    else:
+        progress_bar.empty()
+        status_text.empty()
+        st.error("Error en conversión")
+        err = stderr.strip() if stderr else "Error desconocido"
+        st.code(err[-3000:], language="text")
+        st.stop()
 
     # --- Results ---
 
     new_files = new_outputs(before)
-    # Filter to main output files (not images)
     doc_files = [f for f in new_files if f.suffix.lower() in (".md", ".json", ".html", ".txt", ".pdf")]
     img_dirs = {f.parent for f in new_files if f.parent.name.endswith("_images")}
 
