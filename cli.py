@@ -89,9 +89,10 @@ def cmd_convert(args: argparse.Namespace) -> int:
             for path_str, pg in page_info.items():
                 stem = Path(path_str).stem
                 candidate = Path(output_dir) / (stem + track_ext)
-                key = str(candidate)
-                if key not in before or (candidate.exists() and candidate.stat().st_mtime > before.get(key, 0)):
-                    completed_pages += pg
+                if candidate.exists():
+                    key = str(candidate)
+                    if key not in before or candidate.stat().st_mtime > before.get(key, 0):
+                        completed_pages += pg
 
             remaining = total_pages - completed_pages
             speed = completed_pages / elapsed if elapsed > 0 else SPEED_PPS.get(mode, 2.0)

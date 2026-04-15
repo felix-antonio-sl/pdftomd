@@ -230,11 +230,11 @@ if st.button("Convertir", type="primary", use_container_width=True):
         completed_pages = 0
         for path_str, pg in page_info.items():
             stem = Path(path_str).stem
-            # Check if this file's output exists in new outputs
             candidate = OUTPUT_DIR / (stem + track_ext)
-            key = str(candidate)
-            if key not in before or (candidate.exists() and candidate.stat().st_mtime > before.get(key, 0)):
-                completed_pages += pg
+            if candidate.exists():
+                key = str(candidate)
+                if key not in before or candidate.stat().st_mtime > before.get(key, 0):
+                    completed_pages += pg
 
         # Recalibrate speed if we have real data
         if completed_pages > 0 and elapsed > 1:
