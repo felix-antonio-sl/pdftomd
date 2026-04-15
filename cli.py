@@ -2,89 +2,121 @@
 """pdftomd CLI — convert PDFs to Markdown/JSON via opendataloader-pdf."""
 
 import argparse
-import subprocess
 import sys
-from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
-VENV_PYTHON = BASE_DIR / ".venv" / "bin" / "python"
+from core import (
+    INPUT_DIR, OUTPUT_DIR,
+    ensure_dirs, venv_ok, odl_available, needs_backend,
+    backend_status, start_backend, stop_backend, convert,
+)
 
 
-def convert(args: argparse.Namespace) -> int:
-    input_path = args.input or str(BASE_DIR / "input")
-    output_dir = args.output or str(BASE_DIR / "output")
+def cmd_convert(args: argparse.Namespace) -> int:
+    ensure_dirs()
 
-    Path(output_dir).mkdir(parents=True, exist_ok=True)
+    if not venv_ok() or not odl_available():
+        print("Error: entorno no configurado. Ejecuta ./run.sh para configurar.", file=sys.stderr)
+        return 1
 
-    kwargs = {
-        "input_path": [input_path],
-        "output_dir": output_dir,
-        "format": args.format,
-        "use_struct_tree": not args.no_struct_tree,
-        "image_output": args.image_output,
-        "image_format": args.image_format,
-        "sanitize": args.sanitize,
-    }
-    if args.mode in ("hybrid", "ocr", "formula", "picture"):
-        kwargs["hybrid"] = "docling-fast"
+    input_path = args.input or str(INPUT_DIR)
+    output_dir = args.output or str(OUTPUT_DIR)
 
-    kwargs_repr = ", ".join(f"{k}={v!r}" for k, v in kwargs.items())
-    script = f"import opendataloader_pdf; opendataloader_pdf.convert({kwargs_repr})"
+    mode = args.mode
 
-    python = str(VENV_PYTHON) if VENV_PYTHON.exists() else sys.executable
-    result = subprocess.run([python, "-c", script], cwd=str(BASE_DIR))
+    # Auto-start backend if needed
+    if needs_backend(mode):
+        running, _ = backend_status()
+        if not running:
+            print("Iniciando motor avanzado (puede tomar 30-90s)...")
+            ok, msg = start_backend(
+                wait=True,
+                timeout=120,
+                on_progress=lambda m: print(f"  {m}"),
+            )
+            print(f"  {msg}")
+            if not ok:
+                return 1
+
+    print(f"Convirtiendo: {input_path} -> {output_dir} (modo: {mode})")
+
+    result = convert(
+        input_paths=[input_path],
+        output_dir=output_dir,
+        mode=mode,
+        fmt=args.format,
+        image_output=args.image_output,
+        image_format=args.image_format,
+        use_struct_tree=not args.no_struct_tree,
+        sanitize=args.sanitize,
+    )
+
+    if result.stdout:
+        print(result.stdout)
+    if result.stderr:
+        print(result.stderr, file=sys.stderr)
+
+    if result.returncode == 0:
+        print("Conversión completada.")
+    else:
+        print(f"Error (código {result.returncode}).", file=sys.stderr)
+
     return result.returncode
+
+
+def cmd_backend(args: argparse.Namespace) -> int:
+    if args.action == "start":
+        print("Iniciando backend...")
+        ok, msg = start_backend(
+            wait=True, timeout=120,
+            on_progress=lambda m: print(f"  {m}"),
+        )
+        print(msg)
+        return 0 if ok else 1
+    elif args.action == "stop":
+        ok, msg = stop_backend()
+        print(msg)
+        return 0 if ok else 1
+    elif args.action == "status":
+        running, pid = backend_status()
+        print(f"Backend: {'activo' if running else 'inactivo'}" + (f" (PID {pid})" if pid else ""))
+        return 0
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="pdftomd",
-        description="Convert PDFs to Markdown/JSON using opendataloader-pdf (docling)",
+        description="Convierte PDFs a Markdown/JSON (opendataloader-pdf / docling)",
     )
-    parser.add_argument(
-        "-i", "--input",
-        help=f"Input file or directory (default: {BASE_DIR / 'input'})",
-    )
-    parser.add_argument(
-        "-o", "--output",
-        help=f"Output directory (default: {BASE_DIR / 'output'})",
-    )
-    parser.add_argument(
+    sub = parser.add_subparsers(dest="command")
+
+    # --- convert (default) ---
+    p_conv = sub.add_parser("convert", help="Convertir PDFs")
+    p_conv.add_argument("-i", "--input", help="Archivo o directorio de entrada")
+    p_conv.add_argument("-o", "--output", help="Directorio de salida")
+    p_conv.add_argument(
         "-m", "--mode",
         choices=["fast", "hybrid", "ocr", "formula", "picture"],
         default="fast",
-        help="Conversion mode (default: fast)",
     )
-    parser.add_argument(
-        "-f", "--format",
-        default="markdown,json",
-        help="Output formats, comma-separated (default: markdown,json)",
-    )
-    parser.add_argument(
-        "--image-output",
-        choices=["external", "embedded", "off"],
-        default="external",
-        help="Image output mode (default: external)",
-    )
-    parser.add_argument(
-        "--image-format",
-        choices=["jpeg", "png"],
-        default="jpeg",
-        help="Image format (default: jpeg)",
-    )
-    parser.add_argument(
-        "--no-struct-tree",
-        action="store_true",
-        help="Disable PDF structure tree usage",
-    )
-    parser.add_argument(
-        "--sanitize",
-        action="store_true",
-        help="Sanitize suspicious data/text",
-    )
+    p_conv.add_argument("-f", "--format", default="markdown,json")
+    p_conv.add_argument("--image-output", choices=["external", "embedded", "off"], default="external")
+    p_conv.add_argument("--image-format", choices=["jpeg", "png"], default="jpeg")
+    p_conv.add_argument("--no-struct-tree", action="store_true")
+    p_conv.add_argument("--sanitize", action="store_true")
+
+    # --- backend ---
+    p_back = sub.add_parser("backend", help="Gestionar motor avanzado")
+    p_back.add_argument("action", choices=["start", "stop", "status"])
 
     args = parser.parse_args()
-    sys.exit(convert(args))
+
+    if args.command is None or args.command == "convert":
+        if args.command is None:
+            # Re-parse with convert defaults when no subcommand given
+            args = p_conv.parse_args(sys.argv[1:])
+        sys.exit(cmd_convert(args))
+    elif args.command == "backend":
+        sys.exit(cmd_backend(args))
 
 
 if __name__ == "__main__":
