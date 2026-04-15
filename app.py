@@ -32,7 +32,8 @@ if not venv_ok() or not odl_available():
 # --- Header ---
 
 st.title("pdftomd")
-st.caption("Convierte PDFs a Markdown preservando estructura, tablas e imágenes.")
+st.caption("Convierte PDFs a Markdown preservando estructura, tablas e imágenes. "
+           "[Manual de uso](https://github.com/felix-gore/pdftomd/blob/main/MANUAL.md)")
 
 # --- Upload ---
 
@@ -254,3 +255,9 @@ else:
         "Modo rápido (sin motor avanzado). "
         "Activa 'Alta calidad' para PDFs escaneados o con tablas complejas."
     )
+
+# --- Manual inline ---
+manual_path = BASE_DIR / "MANUAL.md"
+if manual_path.exists():
+    with st.expander("Manual de uso"):
+        st.markdown(manual_path.read_text(encoding="utf-8"))
