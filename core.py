@@ -16,6 +16,7 @@ INPUT_DIR = BASE_DIR / "input"
 OUTPUT_DIR = BASE_DIR / "output"
 PID_FILE = BASE_DIR / ".hybrid_backend.pid"
 LOG_FILE = BASE_DIR / "hybrid_backend.log"
+CONVERT_LOG = BASE_DIR / ".convert.log"
 PYTHON_BIN = VENV_DIR / "bin" / "python"
 ODL_HYBRID_BIN = VENV_DIR / "bin" / "opendataloader-pdf-hybrid"
 
@@ -250,7 +251,12 @@ def convert_async(
     use_struct_tree: bool = True,
     sanitize: bool = False,
 ) -> subprocess.Popen:
-    """Start conversion as a non-blocking subprocess. Returns the Popen object."""
+    """Start conversion as a non-blocking subprocess. Returns the Popen object.
+
+    Redirects stdout+stderr to CONVERT_LOG to avoid pipe buffer deadlock
+    (torch/docling produce massive stderr output that fills the 64KB pipe buffer).
+    After proc.wait(), read CONVERT_LOG for error messages.
+    """
     kwargs = {
         "input_path": input_paths,
         "output_dir": output_dir,
@@ -266,11 +272,22 @@ def convert_async(
     kwargs_repr = ", ".join(f"{k}={v!r}" for k, v in kwargs.items())
     script = f"import opendataloader_pdf; opendataloader_pdf.convert({kwargs_repr})"
 
-    return subprocess.Popen(
+    logf = open(CONVERT_LOG, "w", encoding="utf-8")
+    proc = subprocess.Popen(
         [python_bin(), "-c", script],
         cwd=str(BASE_DIR), text=True,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdout=logf, stderr=logf,
     )
+    proc._logfile = logf  # prevent GC from closing the fd
+    return proc
+
+
+def read_convert_log() -> str:
+    """Read the conversion log (stderr/stdout from last convert_async run)."""
+    try:
+        return CONVERT_LOG.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return ""
 
 
 # --- Output tracking ---

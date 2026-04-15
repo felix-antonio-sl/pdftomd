@@ -9,7 +9,7 @@ from core import (
     INPUT_DIR, OUTPUT_DIR, BASE_DIR,
     ensure_dirs, venv_ok, odl_available, hybrid_available,
     backend_status, start_backend, stop_backend, needs_backend,
-    convert_async, output_snapshot, new_outputs,
+    convert_async, read_convert_log, output_snapshot, new_outputs,
     count_pages_batch, estimate_seconds, count_completed_files,
     SPEED_PPS,
 )
@@ -267,7 +267,7 @@ if st.button("Convertir", type="primary", use_container_width=True):
         status_text.caption(msg)
 
     # Process finished — collect results
-    stdout, stderr = proc.communicate()
+    proc.wait()
     elapsed = time.time() - t0
 
     if proc.returncode == 0:
@@ -285,8 +285,9 @@ if st.button("Convertir", type="primary", use_container_width=True):
         progress_bar.empty()
         status_text.empty()
         st.error("Error en conversión")
-        err = stderr.strip() if stderr else "Error desconocido"
-        st.code(err[-3000:], language="text")
+        log = read_convert_log()
+        err = log.strip()[-3000:] if log.strip() else "Error desconocido"
+        st.code(err, language="text")
         st.stop()
 
     # --- Results ---

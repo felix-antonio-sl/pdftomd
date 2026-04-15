@@ -15,6 +15,7 @@ output/
 # Runtime artifacts
 .hybrid_backend.pid
 hybrid_backend.log
+.convert.log
 .run_odl_streamlit.py
 
 # OS

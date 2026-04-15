@@ -10,7 +10,7 @@ from core import (
     INPUT_DIR, OUTPUT_DIR,
     ensure_dirs, venv_ok, odl_available, needs_backend,
     backend_status, start_backend, stop_backend,
-    convert_async, count_pages_batch, estimate_seconds,
+    convert_async, read_convert_log, count_pages_batch, estimate_seconds,
     count_completed_files, output_snapshot, SPEED_PPS,
 )
 
@@ -109,14 +109,15 @@ def cmd_convert(args: argparse.Namespace) -> int:
                 print(f"\r  [{last_completed}/{file_count}] "
                       f"{pct:.0f}% ~{_fmt_time(eta)} restantes   ", end="", flush=True)
 
-    stdout, stderr = proc.communicate()
+    proc.wait()
     elapsed = time.time() - t0
     print()  # Newline after \r progress
 
-    if stdout:
-        print(stdout)
-    if stderr:
-        print(stderr, file=sys.stderr)
+    log = read_convert_log()
+    if log.strip():
+        # Only show last 2000 chars to avoid flooding terminal with torch warnings
+        relevant = log.strip()[-2000:]
+        print(relevant, file=sys.stderr)
 
     if proc.returncode == 0:
         if total_pages > 0:
