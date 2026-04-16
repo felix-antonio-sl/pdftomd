@@ -203,8 +203,10 @@ def needs_backend(mode: str) -> bool:
 # --- Page counting ---
 
 
-# Pages per second by mode (from opendataloader-pdf benchmarks)
-SPEED_PPS = {"fast": 60.0, "hybrid": 2.0, "ocr": 2.0, "formula": 2.0, "picture": 2.0}
+# Pages per second by mode — CPU-only estimates (no GPU on this server).
+# Benchmarks say 2 pág/s but that's GPU/Apple Silicon. CPU is much slower.
+# Calibrated from actual runs: 96-page doc in picture mode took 2270s.
+SPEED_PPS = {"fast": 60.0, "hybrid": 0.5, "ocr": 0.3, "formula": 0.3, "picture": 0.05}
 
 
 def count_pages(path: str) -> int:
@@ -288,6 +290,21 @@ def read_convert_log() -> str:
         return CONVERT_LOG.read_text(encoding="utf-8", errors="replace")
     except Exception:
         return ""
+
+
+# Lines to filter from live log (noisy, no value)
+_LOG_NOISE = ("pin_memory", "Loading weights:", "UserWarning", "super().__init__")
+
+
+def read_convert_log_tail(n: int = 8) -> list[str]:
+    """Last N relevant lines from the conversion log, filtering noise."""
+    try:
+        text = CONVERT_LOG.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return []
+    lines = text.strip().split("\n")
+    relevant = [l for l in lines if not any(noise in l for noise in _LOG_NOISE)]
+    return relevant[-n:]
 
 
 # --- Output tracking ---

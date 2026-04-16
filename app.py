@@ -9,7 +9,8 @@ from core import (
     INPUT_DIR, OUTPUT_DIR, BASE_DIR,
     ensure_dirs, venv_ok, odl_available, hybrid_available,
     backend_status, start_backend, stop_backend, needs_backend,
-    convert_async, read_convert_log, output_snapshot, new_outputs,
+    convert_async, read_convert_log, read_convert_log_tail,
+    output_snapshot, new_outputs,
     count_pages_batch, estimate_seconds, count_completed_files,
     SPEED_PPS,
 )
@@ -217,6 +218,7 @@ if st.button("Convertir", type="primary", use_container_width=True):
 
     progress_bar = st.progress(0.0)
     status_text = st.empty()
+    log_display = st.empty()
     t0 = time.time()
 
     while proc.poll() is None:
@@ -247,7 +249,6 @@ if st.button("Convertir", type="primary", use_container_width=True):
             if elapsed < est_seconds:
                 time_frac = elapsed / est_seconds * 0.95
             else:
-                # Past estimate: slow asymptotic crawl toward 0.99
                 over = elapsed - est_seconds
                 time_frac = 0.95 + 0.04 * (1 - 1 / (1 + over / 30))
             frac = max(file_frac, time_frac)
@@ -257,21 +258,29 @@ if st.button("Convertir", type="primary", use_container_width=True):
         progress_bar.progress(min(frac, 0.99))
 
         # Status message
+        elapsed_str = f"{elapsed:.0f}s" if elapsed < 60 else f"{elapsed / 60:.1f} min"
         if eta > 0:
             eta_str = f"{eta:.0f}s" if eta < 60 else f"{eta / 60:.1f} min"
-            eta_part = f" — ~{eta_str} restantes"
+            eta_part = f"~{eta_str} restantes"
         else:
-            eta_part = " — finalizando..."
+            eta_part = "finalizando..."
 
         msg = f"Archivo {completed}/{file_count}"
         if completed_pages > 0:
             msg += f" — {completed_pages}/{total_pages} páginas"
-        msg += eta_part
+        msg += f" — {elapsed_str} transcurridos — {eta_part}"
         status_text.caption(msg)
+
+        # Live log: show last relevant lines from conversion output
+        log_lines = read_convert_log_tail(6)
+        if log_lines:
+            log_display.code("\n".join(log_lines), language="text")
 
     # Process finished — collect results
     proc.wait()
     elapsed = time.time() - t0
+
+    log_display.empty()
 
     if proc.returncode == 0:
         progress_bar.progress(1.0)
